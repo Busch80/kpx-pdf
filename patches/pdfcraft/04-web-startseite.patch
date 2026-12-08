@@ -1,0 +1,11 @@
+diff --git a/apps/pdfcraft-web/index.html b/apps/pdfcraft-web/index.html
+index f93bb08..7fd5b3f 100644
+--- a/apps/pdfcraft-web/index.html
++++ b/apps/pdfcraft-web/index.html
+@@ -1,5 +1,5 @@
+ <!doctype html>
+-<html lang="en">
++<html lang="de">
+   <head>
+     <meta charset="utf-8" />
+     <meta name="viewport" content="width=device-width, initial-scale=1" />

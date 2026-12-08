@@ -1,0 +1,208 @@
+diff --git a/crates/ui-egui/src/brand.rs b/crates/ui-egui/src/brand.rs
+index ff05745..cab12d8 100644
+--- a/crates/ui-egui/src/brand.rs
++++ b/crates/ui-egui/src/brand.rs
+@@ -1,13 +1,9 @@
+-//! The ArtCraft mark and wordmarks, drawn from the SVGs in `docs/brand/` exactly as shipped (AGENTS.md §1.2: the
+-//! logos are used unmodified). The pictures come from the framework's SVG source, which bounds the decode and draws
+-//! nothing for bytes it cannot read.
++//! The KPX PDF logo, drawn from the SVGs in `assets/kpx/` (laid down by `build.sh` from `marke/`).
++//! The pictures come from the framework's SVG source, which bounds the decode and draws nothing
++//! for bytes it cannot read.
+ 
+-use craft::ui::contract::Show as _;
+-use craft::ui::display::{Picture, PictureSize};
++/// The KPX PDF logo for a light theme.
++pub(crate) const LOGO: &[u8] = include_bytes!("../../../assets/kpx/kpx-logo.svg");
+ 
+-const MARK: &[u8] = include_bytes!("../../../docs/brand/artcraft-mark.svg");
+-
+-/// The square ArtCraft mark at `size`.
+-pub(crate) fn mark(ui: &mut egui::Ui, size: PictureSize) {
+-    let _ = Picture::svg("ArtCraft".to_string(), MARK).extent(size).show(ui);
+-}
++/// The same logo on a white plate, for a dark theme, which the bare one would not read on.
++pub(crate) const LOGO_DARK: &[u8] = include_bytes!("../../../assets/kpx/kpx-logo-dunkel.svg");
+diff --git a/crates/ui-egui/src/chrome.rs b/crates/ui-egui/src/chrome.rs
+index babb1ef..e22f4e2 100644
+--- a/crates/ui-egui/src/chrome.rs
++++ b/crates/ui-egui/src/chrome.rs
+@@ -4,7 +4,7 @@ use craft::behavior::IconId;
+ use craft::keymap::CommandRef;
+ use craft::menu::ThemeChoice;
+ use craft::theme::ModeChoice;
+-use craft::ui::buttons::{Button, IconButton};
++use craft::ui::buttons::IconButton;
+ use craft::ui::contract::{Bind, Outcome as _, Props as _, Show as _, ShowContainer as _};
+ use craft::ui::menu::{Menu, MenuItem};
+ use craft::ui::popover::DropVeil;
+@@ -86,8 +86,8 @@ fn window_body(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+     }
+ }
+ 
+-/// The title bar: Home, the document tabs and Open, then the community, shortcuts, theme and
+-/// Preferences buttons. The window's caption buttons are the bar's own.
++/// The title bar: Home, the document tabs and Open, then the shortcuts, theme and Preferences
++/// buttons. The window's caption buttons are the bar's own.
+ fn title_bar(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+     let ctx = ui.ctx().clone();
+     let (theme_icon, theme_label) = match app.theme_preference {
+@@ -99,7 +99,6 @@ fn title_bar(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+     let theme_label = format!("{}: {theme_label}", tl!("Display theme"));
+     let out = TitleBar::new()
+         .trailing(|ui, _| {
+-            Button::command("help.discord").label("Discord").icon(IconId::new("messages-square")).tooltip(tl!("Join the ArtCraft Discord")).show(ui);
+             IconButton::command(IconId::new("circle-help"), "help.shortcuts").show(ui);
+             let theme_button = IconButton::command(IconId::new(theme_icon), ThemeChoice::NextMode.command()).label(theme_label.clone()).show(ui);
+             let opener = theme_button.response().clone();
+diff --git a/crates/ui-egui/src/dialogs/about.rs b/crates/ui-egui/src/dialogs/about.rs
+index 5299221..b3375e1 100644
+--- a/crates/ui-egui/src/dialogs/about.rs
++++ b/crates/ui-egui/src/dialogs/about.rs
+@@ -4,28 +4,22 @@ use craft::behavior::IconId;
+ use craft::ui::patterns::form_dialogs::{AboutImage, AboutInfo, AboutLink, AboutTab, HostedAbout};
+ 
+ use crate::PdfCraftApp;
++use crate::brand::{LOGO, LOGO_DARK};
+ 
+-/// The ArtCraft mark, unmodified (AGENTS.md §1.2); the framework draws it through its SVG picture.
+-const MARK: &[u8] = include_bytes!("../../../../docs/brand/artcraft-mark.svg");
+-/// The ArtCraft wordmark for a light theme.
+-const LOGO: &[u8] = include_bytes!("../../../../docs/brand/artcraft-logo.svg");
+-/// The ArtCraft wordmark for a dark theme, which the light one would not read on.
+-const LOGO_WHITE: &[u8] = include_bytes!("../../../../docs/brand/artcraft-logo-white.svg");
+-
+-/// What the About tab shows: PdfCraft's name, blurb and version, the ArtCraft brand, and the community links.
++/// What the About tab shows: the app's name, blurb and version, the KPX PDF logo, the site's
++/// links and, as plain text, what the app is based on.
+ fn info() -> AboutInfo {
+     let info = AboutInfo::new(
+         "PdfCraft",
+         tl!("A clean-room, open-source PDF application written in Rust. MIT OR Apache-2.0."),
+         pdfcraft_engine::build_info::version(),
+     )
+-    .mark(AboutImage::svg("ArtCraft", MARK))
+-    .part_of(AboutImage::svg("ArtCraft", LOGO).dark(LOGO_WHITE))
+-    .built_with("Rendering: hayro (bootstrap) · UI: egui · Icons: Lucide (ISC) · Fonts: Inter, JetBrains Mono, Dancing Script (OFL)");
+-    info.links(pdfcraft_engine::links::LINKS.iter().enumerate().map(|(i, l)| {
+-        let label = if i == 0 { tl!("Join our Discord") } else { tl!(l.label) };
+-        AboutLink::new(label.to_string(), l.url).icon(IconId::new(l.icon))
+-    }))
++    .mark(AboutImage::svg(crate::menus::APP_NAME, LOGO).dark(LOGO_DARK))
++    .built_with(format!(
++        "{} Rendering: hayro (bootstrap) · UI: egui · Icons: Lucide (ISC) · Fonts: Inter, JetBrains Mono, Dancing Script (OFL)",
++        tl!("Based on PdfCraft by the ArtCraft team, MIT OR Apache-2.0.")
++    ));
++    info.links(pdfcraft_engine::links::LINKS.iter().map(|l| AboutLink::new(tl!(l.label).to_string(), l.url).icon(IconId::new(l.icon))))
+ }
+ 
+ impl PdfCraftApp {
+diff --git a/crates/ui-egui/src/home.rs b/crates/ui-egui/src/home.rs
+index 7a97abd..0aedeb1 100644
+--- a/crates/ui-egui/src/home.rs
++++ b/crates/ui-egui/src/home.rs
+@@ -8,12 +8,11 @@ use craft::behavior::{DisplayOrder, ItemSource, SizeHint};
+ use craft::keymap::CommandRef;
+ use craft::theme::TypeRole;
+ use craft::theme::variant::{Tone, Variant};
+-use craft::ui::buttons::{Button, IconButton};
++use craft::ui::buttons::Button;
+ use craft::ui::contract::Gap;
+-use craft::ui::contract::{ActivateOn, CollectionEvent, Pad, Props as _, Show as _, ShowCollection as _, ShowContainer as _, clicked};
+-use craft::ui::display::{PictureSize, Text};
+-use craft::ui::layout_components::{Row, Stack};
+-use craft::ui::list::ThumbSize;
++use craft::ui::contract::{ActivateOn, CollectionEvent, Pad, Props as _, Show as _, ShowCollection as _, ShowContainer as _};
++use craft::ui::display::Text;
++use craft::ui::layout_components::Stack;
+ use craft::ui::notices::Notice;
+ use craft::ui::runtime::env::Env;
+ use craft::ui::sections::{HeaderStrength, Section};
+@@ -22,7 +21,7 @@ use craft::ui::style::{DataColor, SurfaceKind};
+ use craft::ui::tile_grid::{CaptionPlace, GridZoom, Tile, TileGrid, TilePartEvent};
+ use pdfcraft_engine::catalog::{self, ToolGroup};
+ 
+-use crate::{PdfCraftApp, brand, panels::human_size};
++use crate::{PdfCraftApp, panels::human_size};
+ 
+ pub mod folders_ui;
+ 
+@@ -34,8 +33,6 @@ enum Asked {
+     Open,
+     Unpin(&'static str),
+     PinTools,
+-    CloseCommunityCard,
+-    Link(&'static str),
+ }
+ 
+ /// Recommended actions use the compact cards, followed by the file picker.
+@@ -123,7 +120,7 @@ fn tool_grid(ui: &mut egui::Ui, name: &str, groups: &[&'static ToolGroup], unpin
+     }
+ }
+ 
+-/// Draw the Home page: the welcome text, community card, tools, recent files and pinned folders.
++/// Draw the Home page: the welcome text, tools, recent files and pinned folders.
+ pub fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+     #[cfg(not(target_arch = "wasm32"))]
+     app.refresh_pinned(ui.input(|i| i.time));
+@@ -141,7 +138,6 @@ pub fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+ 
+     let pinned_tools: Vec<&'static ToolGroup> = app.pinned_tools.iter().filter_map(|id| catalog::group(id)).collect();
+     let recommended: Vec<&'static ToolGroup> = RECOMMENDED.iter().filter(|id| !app.is_tool_pinned(id)).filter_map(|id| catalog::group(id)).collect();
+-    let community_card = !app.community_card_closed;
+     let asked = RefCell::new(Vec::new());
+ 
+     // PLAN: assumed fields `recent_view: RecentView` and `recent_sort: RecentSort` on PdfCraftApp (pdf-hub-w1).
+@@ -160,30 +156,6 @@ pub fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+         .section(StartPlace::BeforeRecent, |ui, _| {
+             let _ = Text::new(tl!("Welcome to PdfCraft").to_string()).role(TypeRole::Display).show(ui);
+             let _ = Text::new(tl!("An open-source PDF workbench — local, private, and scriptable.").to_string()).show(ui);
+-            if community_card {
+-                Stack::new().label(tl!("Join the ArtCraft community")).fill_width().surface(SurfaceKind::Raised).pad(Pad::Regular).show(
+-                    ui,
+-                    |ui, _| {
+-                        Row::new().show(ui, |ui, _| {
+-                            brand::mark(ui, PictureSize::Thumb(ThumbSize::Medium));
+-                            let _ = Text::new(tl!("Join the ArtCraft community").to_string()).role(TypeRole::Heading).show(ui);
+-                            if clicked(&IconButton::new(IconId::new("close")).id_salt("community-close").label(tl!("Close")).show(ui)) {
+-                                asked.borrow_mut().push(Asked::CloseCommunityCard);
+-                            }
+-                        });
+-                        let _ = Text::new(tl!("Get help, share feedback and follow development on Discord.").to_string()).show(ui);
+-                        Row::new().wrap(true).show(ui, |ui, _| {
+-                            for (i, link) in pdfcraft_engine::links::LINKS.iter().enumerate() {
+-                                let label = if i == 0 { tl!("Join our Discord") } else { tl!(link.label) };
+-                                let variant = if i == 0 { craft::theme::Variant::PRIMARY } else { craft::theme::Variant::SECONDARY };
+-                                if clicked(&Button::new(label.to_string()).variant(variant).icon(IconId::new(link.icon)).show(ui)) {
+-                                    asked.borrow_mut().push(Asked::Link(link.command));
+-                                }
+-                            }
+-                        });
+-                    },
+-                );
+-            }
+             Stack::new().label(tl!("Recommended tools")).fill_width().surface(SurfaceKind::Raised).pad(Pad::Regular).show(ui, |ui, _| {
+                 let _ = Text::new(tl!("Recommended tools").to_string()).role(TypeRole::Heading).show(ui);
+                 recommended_grid(ui, &recommended, &asked);
+@@ -215,9 +187,7 @@ pub fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+         })
+         .section(StartPlace::AfterSections, |ui, _| {
+             let _ = Text::new(tl!("Privacy").to_uppercase()).role(TypeRole::Label).show(ui);
+-            let _ =
+-                Text::new(tl!("PdfCraft works offline. No telemetry, no account, and no cloud processing unless you add a provider.").to_string())
+-                    .show(ui);
++            let _ = Text::new(tl!("The editor runs in your browser. No account, and your files are never uploaded.").to_string()).show(ui);
+         });
+     #[cfg(not(target_arch = "wasm32"))]
+     {
+@@ -254,10 +224,6 @@ pub fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+             Asked::Unpin(id) => app.unpin_tool(id),
+             // PLAN: assumed `PdfCraftApp::open_pin_tools(&mut self)` (pdf-dialogs-w9).
+             Asked::PinTools => app.open_pin_tools(),
+-            Asked::CloseCommunityCard => app.community_card_closed = true,
+-            Asked::Link(id) => {
+-                app.execute(ui.ctx(), id);
+-            }
+         }
+     }
+ }

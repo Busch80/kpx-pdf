@@ -1,0 +1,177 @@
+diff --git a/crates/engine/src/catalog.rs b/crates/engine/src/catalog.rs
+index ced4cc2..6b5ef4a 100644
+--- a/crates/engine/src/catalog.rs
++++ b/crates/engine/src/catalog.rs
+@@ -547,7 +547,18 @@ pub static TOOL_GROUPS: &[ToolGroup] = &[
+ ];
+ 
+ pub fn group(id: &str) -> Option<&'static ToolGroup> {
+-    TOOL_GROUPS.iter().find(|g| g.id == id)
++    TOOL_GROUPS.iter().find(|g| g.id == id && shown(g))
++}
++
++/// Whether this build shows `g`: the provider-backed tools (the AI assistant and everything else
++/// that would need a cloud or model provider) stay out of the web build.
++pub fn shown(g: &ToolGroup) -> bool {
++    cfg!(not(target_arch = "wasm32")) || g.availability != Provider
++}
++
++/// The tool groups this build shows, in catalogue order.
++pub fn groups() -> impl Iterator<Item = &'static ToolGroup> {
++    TOOL_GROUPS.iter().filter(|g| shown(g))
+ }
+ 
+ /// A heading of the expanded All tools view, as Acrobat files its tools under "Create & Edit",
+diff --git a/crates/ui-egui/src/app/commands.rs b/crates/ui-egui/src/app/commands.rs
+index 03f8b8c..806b72c 100644
+--- a/crates/ui-egui/src/app/commands.rs
++++ b/crates/ui-egui/src/app/commands.rs
+@@ -8,8 +8,7 @@ impl PdfCraftApp {
+             // A tool that needs a document, chosen with none open, asks for the file and then
+             // runs on it, instead of only saying to open one first.
+             let needs_document = !matches!(spec.needs, Needs::Nothing | Needs::Undo | Needs::Redo);
+-            let is_tool = pdfcraft_engine::catalog::TOOL_GROUPS
+-                .iter()
++            let is_tool = pdfcraft_engine::catalog::groups()
+                 .flat_map(|g| g.sections.iter().flat_map(|s| s.items.iter()))
+                 .any(|i| i.command == spec.id);
+             if self.active.is_none() && needs_document && is_tool && !self.command_enabled(spec) {
+@@ -20,8 +19,7 @@ impl PdfCraftApp {
+             return;
+         }
+         // Not implemented yet: say which milestone ships it.
+-        let when = pdfcraft_engine::catalog::TOOL_GROUPS
+-            .iter()
++        let when = pdfcraft_engine::catalog::groups()
+             .flat_map(|g| g.sections.iter().flat_map(|s| s.items.iter()))
+             .find(|i| i.command == command)
+             .map(|i| match i.availability {
+diff --git a/crates/ui-egui/src/chrome/mode_bar.rs b/crates/ui-egui/src/chrome/mode_bar.rs
+index c22a375..07298a8 100644
+--- a/crates/ui-egui/src/chrome/mode_bar.rs
++++ b/crates/ui-egui/src/chrome/mode_bar.rs
+@@ -12,7 +12,7 @@ use craft::ui::menu::HelpEntry;
+ use craft::ui::patterns::panels::CommandPalette;
+ use craft::ui::tabs::{Tab, TabKind, TabStrip};
+ 
+-use pdfcraft_engine::catalog::{Availability, TOOL_GROUPS};
++use pdfcraft_engine::catalog::Availability;
+ 
+ use crate::{Mode, PdfCraftApp};
+ 
+@@ -108,7 +108,7 @@ pub(super) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+ /// that are not commands of their own.
+ fn palette_entries(app: &PdfCraftApp, ctx: &egui::Context) -> Vec<HelpEntry> {
+     let mut entries = app.menu_bar(ctx).help_entries(crate::menus::shell_target(ctx), &crate::menus::layout_options());
+-    for group in TOOL_GROUPS {
++    for group in pdfcraft_engine::catalog::groups() {
+         if group.availability == Availability::Ready {
+             let select = CommandRef::with_params("tool.group", serde_json::json!({ "group": group.id }));
+             entries.push(HelpEntry::new(select, tl!(group.label)).with_path([tl!("Tool")]));
+diff --git a/crates/ui-egui/src/dialogs/pin_tools.rs b/crates/ui-egui/src/dialogs/pin_tools.rs
+index c7b397d..4b0178a 100644
+--- a/crates/ui-egui/src/dialogs/pin_tools.rs
++++ b/crates/ui-egui/src/dialogs/pin_tools.rs
+@@ -65,8 +65,7 @@ pub(crate) struct PinTools {
+ 
+ impl PinTools {
+     fn new(pinned: Vec<String>) -> Self {
+-        let rows = pdfcraft_engine::catalog::TOOL_GROUPS
+-            .iter()
++        let rows = pdfcraft_engine::catalog::groups()
+             .map(|g| Row {
+                 id: g.id,
+                 icon: g.icon,
+@@ -136,7 +135,7 @@ impl StackDialog for PinTools {
+ impl PdfCraftApp {
+     /// Opens the Pin tools dialog (Home ▸ Pin a tool…).
+     pub(crate) fn open_pin_tools(&mut self) {
+-        let pinned = pdfcraft_engine::catalog::TOOL_GROUPS.iter().filter(|g| self.is_tool_pinned(g.id)).map(|g| g.id.to_owned()).collect();
++        let pinned = pdfcraft_engine::catalog::groups().filter(|g| self.is_tool_pinned(g.id)).map(|g| g.id.to_owned()).collect();
+         crate::dialogs::host::open(self, PinTools::new(pinned));
+     }
+ 
+@@ -145,11 +144,10 @@ impl PdfCraftApp {
+         let Some(id) = self.dialogs.get_mut::<PinTools>().and_then(|d| d.toggled.take()) else {
+             return;
+         };
+-        if let Some(group) = pdfcraft_engine::catalog::TOOL_GROUPS.iter().find(|g| g.id == id) {
++        if let Some(group) = pdfcraft_engine::catalog::groups().find(|g| g.id == id) {
+             self.toggle_pin_tool(group.id);
+         }
+-        let pinned: Vec<String> =
+-            pdfcraft_engine::catalog::TOOL_GROUPS.iter().filter(|g| self.is_tool_pinned(g.id)).map(|g| g.id.to_owned()).collect();
++        let pinned: Vec<String> = pdfcraft_engine::catalog::groups().filter(|g| self.is_tool_pinned(g.id)).map(|g| g.id.to_owned()).collect();
+         if let Some(dialog) = self.dialogs.get_mut::<PinTools>() {
+             dialog.pinned = pinned;
+         }
+diff --git a/crates/ui-egui/src/panels.rs b/crates/ui-egui/src/panels.rs
+index 132a0af..f2e078c 100644
+--- a/crates/ui-egui/src/panels.rs
++++ b/crates/ui-egui/src/panels.rs
+@@ -1,7 +1,7 @@
+ //! Left tool panel (All tools + tool sub-panels, generated from the engine catalogue) and the
+ //! right-hand panels (Comments, Bookmarks, Pages, Fields, Layers, Attachments).
+ 
+-use pdfcraft_engine::catalog::{self, Availability, TOOL_GROUPS, ToolGroup, ToolItem};
++use pdfcraft_engine::catalog::{self, Availability, ToolGroup, ToolItem};
+ 
+ use crate::{LeftPanel, PdfCraftApp, RightPanel};
+ 
+diff --git a/crates/ui-egui/src/panels/tools.rs b/crates/ui-egui/src/panels/tools.rs
+index 8943e43..4969ea0 100644
+--- a/crates/ui-egui/src/panels/tools.rs
++++ b/crates/ui-egui/src/panels/tools.rs
+@@ -17,7 +17,7 @@ use craft::ui::style::DataColor;
+ use egui::Color32;
+ 
+ use super::edit::{actions_menu, edit_panel, stamp_palette};
+-use super::{Availability, LeftPanel, PdfCraftApp, TOOL_GROUPS, ToolGroup, ToolItem, catalog};
++use super::{Availability, LeftPanel, PdfCraftApp, ToolGroup, ToolItem, catalog};
+ 
+ const COLLAPSED_TOOLS: usize = 14;
+ 
+@@ -100,8 +100,10 @@ fn tool_row(g: &'static ToolGroup, pinned: bool) -> ListRow<'static> {
+     row.tooltip(tip)
+ }
+ 
+-fn visible_tools(expanded: bool) -> &'static [ToolGroup] {
+-    if expanded { TOOL_GROUPS } else { &TOOL_GROUPS[..COLLAPSED_TOOLS.min(TOOL_GROUPS.len())] }
++/// The tool groups the All tools list shows: the ones this build has, the first few until View more shows them all.
++fn visible_tools(expanded: bool) -> Vec<&'static ToolGroup> {
++    let shown: Vec<&'static ToolGroup> = catalog::groups().collect();
++    if expanded { shown } else { shown.into_iter().take(COLLAPSED_TOOLS).collect() }
+ }
+ 
+ /// The natural sidebar width of all localized rows, including icons, badges, pins and the dock body's two insets.
+@@ -113,7 +115,7 @@ pub(super) fn all_tools_width(ui: &egui::Ui, expanded: bool) -> f32 {
+     {
+         return width;
+     }
+-    let rows = visible_tools(expanded).iter().map(|group| tool_row(group, true).measure_in(ui, craft::behavior::Proposal::Ideal).x);
++    let rows = visible_tools(expanded).into_iter().map(|group| tool_row(group, true).measure_in(ui, craft::behavior::Proposal::Ideal).x);
+     let width = (rows.fold(0.0, f32::max) + 2.0 * env.tokens.space.pad.regular).ceil();
+     ui.data_mut(|data| data.insert_temp(cache, (std::sync::Arc::clone(&env.tokens), width)));
+     width
+@@ -135,18 +137,18 @@ fn all_tools_body(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+         .activate(ActivateOn::Click)
+         .selection(Bind::given(Selection::default()))
+         .show_items(ui, &Rows(shown.len()), &mut |at, _| match (shown.get(*at), pins.get(*at)) {
+-            (Some(g), Some(pinned)) => tool_row(g, *pinned),
++            (Some(&g), Some(pinned)) => tool_row(g, *pinned),
+             _ => ListRow::spacer(),
+         });
+     for event in out.events {
+         match event {
+             CollectionEvent::Activate(at) => {
+-                if let Some(g) = TOOL_GROUPS.get(at) {
++                if let Some(&g) = shown.get(at) {
+                     app.select_tool(ui.ctx(), g.id);
+                 }
+             }
+             CollectionEvent::Item(at, RowEvent::Trailing { part, .. }) if part == PIN => {
+-                if let Some(g) = TOOL_GROUPS.get(at) {
++                if let Some(&g) = shown.get(at) {
+                     app.toggle_pin_tool(g.id);
+                 }
+             }

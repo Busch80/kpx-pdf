@@ -1,0 +1,223 @@
+diff --git a/crates/ui-egui/src/app/picks.rs b/crates/ui-egui/src/app/picks.rs
+index d647d7d..7f804fc 100644
+--- a/crates/ui-egui/src/app/picks.rs
++++ b/crates/ui-egui/src/app/picks.rs
+@@ -5,6 +5,10 @@
+ //! extracted pages once their folder is chosen) happens in that continuation and nowhere else.
+ //! One picker shows at a time and later requests wait in order: that is the file service's rule,
+ //! not this module's.
++//!
++//! In the browser a save asks no file picker: the browser has no panel that asks where to write,
++//! and its file service answers a save with "unavailable". Such a request answers itself with the
++//! file name it suggests, as a path, and the continuation runs as after a choice.
+ 
+ use std::collections::BTreeMap;
+ use std::path::PathBuf;
+@@ -22,11 +26,19 @@ type Then = Box<dyn FnOnce(&mut PdfCraftApp, &egui::Context, Picked)>;
+ #[derive(Default)]
+ pub struct Picks {
+     waiting: BTreeMap<PickId, (Option<PickTarget>, Then)>,
++    /// The answers the app gives itself: in the browser a save is answered with the file name it
++    /// suggests, as a path, because the browser asks nowhere to write.
++    #[cfg(target_arch = "wasm32")]
++    answered: Vec<(Option<PickTarget>, Then, Picked)>,
+ }
+ 
+ impl std::fmt::Debug for Picks {
+     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+-        f.debug_struct("Picks").field("waiting", &self.waiting.keys().collect::<Vec<_>>()).finish()
++        let mut s = f.debug_struct("Picks");
++        s.field("waiting", &self.waiting.keys().collect::<Vec<_>>());
++        #[cfg(target_arch = "wasm32")]
++        s.field("answered", &self.answered.len());
++        s.finish()
+     }
+ }
+ 
+@@ -43,10 +55,17 @@ impl PdfCraftApp {
+         request: PickRequest,
+         target: Option<PickTarget>,
+         then: impl FnOnce(&mut PdfCraftApp, &egui::Context, Picked) + 'static,
+-    ) -> PickId {
++    ) {
++        // A browser has no panel that asks where to write, and its file service refuses a save
++        // pick. The request answers itself with the file name it suggests, as a path; the
++        // continuation runs as after a choice, on a later pass.
++        #[cfg(target_arch = "wasm32")]
++        if request.kind == craft::host::PickKind::Save {
++            self.picks.answered.push((target, Box::new(then), Picked::Paths(vec![save_name(&request)])));
++            return;
++        }
+         let id = self.host.files().pick(request);
+         self.picks.waiting.insert(id, (target, Box::new(then)));
+-        id
+     }
+ 
+     /// [`Self::pick_file`] for one path: `then` gets the first chosen path, and nothing runs when
+@@ -56,12 +75,12 @@ impl PdfCraftApp {
+         request: PickRequest,
+         target: Option<PickTarget>,
+         then: impl FnOnce(&mut PdfCraftApp, &egui::Context, PathBuf) + 'static,
+-    ) -> PickId {
++    ) {
+         self.pick_file(request, target, move |app, ctx, picked| {
+             if let Some(path) = picked.first_path() {
+                 then(app, ctx, path);
+             }
+-        })
++        });
+     }
+ 
+     /// Run the continuations of the picks answered since the last call, oldest first. Called each
+@@ -69,27 +88,54 @@ impl PdfCraftApp {
+     /// frame finds only what was answered since the first and nothing runs twice. A continuation
+     /// that asks again gets a new ticket, taken on a later pass.
+     pub(crate) fn process_picks(&mut self, ctx: &egui::Context) {
++        // The browser's own answers are here already: they run first, and a continuation that
++        // asks again gets its answer on a later pass, like one from the file service.
++        #[cfg(target_arch = "wasm32")]
++        {
++            let answered = std::mem::take(&mut self.picks.answered);
++            for (target, then, picked) in answered {
++                self.take_pick(ctx, target, then, picked);
++            }
++        }
+         let asked: Vec<PickId> = self.picks.waiting.keys().copied().collect();
+         for id in asked {
+             let Some(picked) = self.host.files().take_answer(id) else { continue };
+             let Some((target, then)) = self.picks.waiting.remove(&id) else { continue };
+-            if let Picked::Unavailable(cause) = &picked {
+-                self.notify_fmt("Couldn't show the file picker: {e}", &[("e", cause.as_str())]);
+-            }
+-            let chosen = matches!(picked, Picked::Paths(_) | Picked::Contents(_));
+-            if chosen && !self.still_pick_target(target) {
+-                continue;
+-            }
+-            // Last-resort guard (AGENTS.md §4), as for commands: this work runs on behalf of the
+-            // command that asked, and a panic in it must not take the app down.
+-            if let Err(m) = pdfcraft_engine::guard(|| then(self, ctx, picked)) {
+-                self.notify_fmt("That didn't work: an internal error stopped it ({m}).", &[("m", m.as_str())]);
+-            }
++            self.take_pick(ctx, target, then, picked);
++        }
++    }
++
++    /// Run the continuation of an answer, when the document it acts on is still the one asked for.
++    fn take_pick(&mut self, ctx: &egui::Context, target: Option<PickTarget>, then: Then, picked: Picked) {
++        if let Picked::Unavailable(cause) = &picked {
++            self.notify_fmt("Couldn't show the file picker: {e}", &[("e", cause.as_str())]);
++        }
++        let chosen = matches!(picked, Picked::Paths(_) | Picked::Contents(_));
++        if chosen && !self.still_pick_target(target) {
++            return;
++        }
++        // Last-resort guard (AGENTS.md §4), as for commands: this work runs on behalf of the
++        // command that asked, and a panic in it must not take the app down.
++        if let Err(m) = pdfcraft_engine::guard(|| then(self, ctx, picked)) {
++            self.notify_fmt("That didn't work: an internal error stopped it ({m}).", &[("m", m.as_str())]);
+         }
+     }
+ 
+     /// A picker is on screen or waiting: opens and full-screen prompts hold back meanwhile.
+     pub(crate) fn picks_pending(&self) -> bool {
++        #[cfg(target_arch = "wasm32")]
++        if !self.picks.answered.is_empty() {
++            return true;
++        }
+         !self.picks.waiting.is_empty() || self.host.files().pick_pending()
+     }
+ }
++
++/// The name a save goes out under in the browser: the file name the request suggests, as a plain
++/// file name. A name that leaves the folder is cleaned up; an empty one becomes `document`.
++#[cfg(target_arch = "wasm32")]
++fn save_name(request: &PickRequest) -> PathBuf {
++    let name = request.file_name.as_deref().unwrap_or("document");
++    let name = craft::docpath::names::safe_file_name(name, "document");
++    if craft::docpath::names::is_plain_file_name(&name) { PathBuf::from(name) } else { PathBuf::from("document") }
++}
+diff --git a/crates/ui-egui/src/canvas/zoom_snap.rs b/crates/ui-egui/src/canvas/zoom_snap.rs
+index c27ca53..93c00ab 100644
+--- a/crates/ui-egui/src/canvas/zoom_snap.rs
++++ b/crates/ui-egui/src/canvas/zoom_snap.rs
+@@ -222,7 +222,14 @@ impl PdfCraftApp {
+             .map_or_else(String::new, |d| d.name.trim_end_matches(".pdf").trim_end_matches(".PDF").to_string());
+         let name = format!("{stem} area.png");
+         self.pick_first(PickRequest::save("snapshot").file_name(name).filter("PNG", &["png"]), None, move |app, _, path| {
+-            match craft::atomic::atomic_write(&path, &png) {
++            // The browser has no file system to write into: the file service hands the bytes
++            // over as a download.
++            #[cfg(not(target_arch = "wasm32"))]
++            let written: Result<(), String> = craft::atomic::atomic_write(&path, &png).map_err(|e| e.to_string());
++            #[cfg(target_arch = "wasm32")]
++            let written: Result<(), String> =
++                app.host.files().write(&path, &png, craft::host::WriteIntent::SaveAs).map(|_| ()).map_err(|e| e.to_string());
++            match written {
+                 Ok(()) => app.notify_fmt("Exported to {path}", &[("path", &path.display().to_string())]),
+                 Err(e) => app.notify_fmt("Couldn't write {name}: {e}", &[("name", &path.display().to_string()), ("e", &e.to_string())]),
+             }
+diff --git a/crates/ui-egui/src/tools/measure_ui.rs b/crates/ui-egui/src/tools/measure_ui.rs
+index da9dc1f..3c822bc 100644
+--- a/crates/ui-egui/src/tools/measure_ui.rs
++++ b/crates/ui-egui/src/tools/measure_ui.rs
+@@ -2,7 +2,7 @@
+ use crate::{LeftPanel, PdfCraftApp, QuickTool, comments::PageMap};
+ use craft::behavior::{CancelReason, Cursor, CursorIcon, DisplayOrder, ItemSource, Selection, geometry::turn_to_45, kurbo};
+ use craft::host::{
+-    Host, PickRequest, Picked, Wake, WriteIntent,
++    Host, PickRequest, Picked, Wake,
+     queue::{JobQueue, Priority, QueueOptions},
+ };
+ use craft::theme::variant::Tone;
+@@ -865,18 +865,19 @@ fn export_csv(app: &mut PdfCraftApp) {
+             let request = PickRequest::save("measurements").file_name("measurements.csv").filter("CSV", &["csv"]);
+             app.pick_file(request, None, move |app: &mut PdfCraftApp, _: &egui::Context, picked: Picked| {
+                 let Some(path) = picked.first_path() else { return };
+-                // A browser answers with a name, not a path to write: the files service hands the bytes over as a download.
+-                let written = match picked {
+-                    Picked::Paths(_) => {
+-                        craft::atomic::atomic_write(&path, csv.as_bytes()).map(|()| tl!("Saved measurements.")).map_err(|e| e.to_string())
+-                    }
+-                    _ => app
+-                        .host
+-                        .files()
+-                        .write(&path, csv.as_bytes(), WriteIntent::SaveAs)
+-                        .map(|_| tl!("Downloaded measurements."))
+-                        .map_err(|e| e.to_string()),
+-                };
++                // The browser has no file system to write into: the file service hands the
++                // bytes over as a download.
++                #[cfg(not(target_arch = "wasm32"))]
++                let written = craft::atomic::atomic_write(&path, csv.as_bytes())
++                    .map(|()| tl!("Saved measurements."))
++                    .map_err(|e| e.to_string());
++                #[cfg(target_arch = "wasm32")]
++                let written = app
++                    .host
++                    .files()
++                    .write(&path, csv.as_bytes(), craft::host::WriteIntent::SaveAs)
++                    .map(|_| tl!("Downloaded measurements."))
++                    .map_err(|e| e.to_string());
+                 match written {
+                     Ok(done) => app.notify(done),
+                     Err(e) => app.notify(e),
+diff --git a/crates/ui-egui/src/tools/sign_ui.rs b/crates/ui-egui/src/tools/sign_ui.rs
+index cc7bc67..4ab63db 100644
+--- a/crates/ui-egui/src/tools/sign_ui.rs
++++ b/crates/ui-egui/src/tools/sign_ui.rs
+@@ -524,7 +524,14 @@ impl PdfCraftApp {
+                     return Err(e.to_string());
+                 }
+             };
+-            if let Err(e) = craft::atomic::atomic_write(&path, signed.as_slice()) {
++            // The browser has no file system to write into: the file service hands the bytes
++            // over as a download.
++            #[cfg(not(target_arch = "wasm32"))]
++            let written: Result<(), String> = craft::atomic::atomic_write(&path, signed.as_slice()).map_err(|e| e.to_string());
++            #[cfg(target_arch = "wasm32")]
++            let written: Result<(), String> =
++                app.host.files().write(&path, signed.as_slice(), craft::host::WriteIntent::SaveAs).map(|_| ()).map_err(|e| e.to_string());
++            if let Err(e) = written {
+                 // Not saved, so not signed: the preSign step stays pending as well.
+                 app.presign = pending;
+                 return Err(format!("Could not save: {e}"));

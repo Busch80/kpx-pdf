@@ -1,0 +1,12 @@
+.bau/
+.git/
+.gitignore
+auftraege/
+marke/
+patches/
+dist/
+build.sh
+README.md
+upstream.env
+Dockerfile
+*.log
